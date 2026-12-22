@@ -9,6 +9,7 @@
   4. 若出現需要手動完成的 Turnstile 真人驗證（#humanBox），等待使用者手動完成。
   5. 開始自動遊玩：
        - 點擊「攻擊／補血」按鈕的間隔在 0.15～0.20 秒之間隨機。
+       - 攻擊／補血目標預設鎖定 10 秒，避免盤面小幅變化造成頻繁換目標。
        - 自己判斷要補血或攻擊：自己的據點血量低於門檻 → 選最危險的點補血；
          否則選血最少的可攻擊據點（.node.can）開打。
        - 出現「動物點名」圖形驗證（#checkBox）→ 隨機點選項，失敗就再點，直到通過。
@@ -218,6 +219,7 @@ class SchoolWarBot:
         self.max_delay = float(args.max_delay)
         self.heal_threshold = float(args.heal_threshold)
         self.captcha_retry_delay = float(args.captcha_retry_delay)
+        self.target_lock_seconds = float(args.target_lock)
 
         self.driver: Optional[Any] = None
         self.browser_name = ""
@@ -236,6 +238,7 @@ class SchoolWarBot:
         # 目標選擇狀態
         self.last_select: Optional[tuple[str, str, float]] = None  # (botId, kind, timestamp)
         self.bad_targets: dict[str, float] = {}                    # botId -> 到期時間
+        self.target_lock: Optional[tuple[str, str, float]] = None  # (botId, kind, 到期時間)
         self.school_joined = False
         self.school_warned = False
         self.select_logged = False
@@ -814,6 +817,20 @@ class SchoolWarBot:
         cands.sort()
         return cands[0][1], cands[0][0]
 
+    def _locked_target(self, candidates: list[list[Any]], kind: str, now: float) -> Optional[str]:
+        """若鎖定目標仍在候選清單且尚未到期，優先繼續使用它。"""
+        if not self.target_lock:
+            return None
+        bid, locked_kind, expires = self.target_lock
+        if locked_kind != kind or expires <= now:
+            if expires <= now:
+                self.target_lock = None
+            return None
+        if any(candidate[0] == bid and self.bad_targets.get(bid, 0) <= now
+               for candidate in candidates):
+            return bid
+        return None
+
     def decide(self, s: dict[str, Any]) -> Optional[tuple[Any, ...]]:
         """依目前盤面決定下一步：
         ('act', 'attack'|'heal') 或 ('select', bid, 'attack'|'heal') 或 None。
@@ -841,9 +858,15 @@ class SchoolWarBot:
         heal = self._pick_heal(mine, self.heal_threshold, now_m)
         if heal:
             bid, frac = heal
+            bid = self._locked_target(
+                [[candidate_bid, candidate_frac] for candidate_bid, candidate_frac in mine
+                 if candidate_frac is not None and candidate_frac < self.heal_threshold],
+                "heal", now_m,
+            ) or bid
             if act_cls == "heal" and sel and sel.get("mine") and sel.get("frac") is not None \
                     and sel["frac"] < self.heal_threshold:
-                return ("act", "heal")
+                if sel["bid"] == bid:
+                    return ("act", "heal")
             return ("select", bid, "heal")
 
         # 2) 沒有需要急救的點 → 攻擊血最少的可攻擊據點
@@ -851,13 +874,16 @@ class SchoolWarBot:
             return ("act", "attack")
         if act_cls == "heal":
             # 目前選到自己的點或盟友的點：有攻擊目標就換過去，沒有就繼續補到滿
-            target = self._pick_attack(can, now_m)
+            target = self._locked_target(can, "attack", now_m) or self._pick_attack(can, now_m)
             if target is not None:
                 return ("select", target, "attack")
             return ("act", "heal")
         if can:
-            target = self._pick_attack(can, now_m)
+            target = self._locked_target(can, "attack", now_m) or self._pick_attack(can, now_m)
             if target is not None:
+                if sel and sel.get("bid") == target and sel.get("can") \
+                        and self.target_lock and self.target_lock[0] == target:
+                    return ("act", "attack")
                 return ("select", target, "attack")
         # 3) 沒事可打：若目前選著可補血的點就繼續補
         if act_cls == "heal":
@@ -948,6 +974,9 @@ class SchoolWarBot:
                     _, bid, kind = decision
                     label = "補血" if kind == "heal" else "攻擊"
                     if self.select_node(bid, kind):
+                        self.target_lock = (
+                            bid, kind, time.monotonic() + self.target_lock_seconds
+                        )
                         # 等前端處理完點選，下一輪再讀新狀態
                         time.sleep(0.05)
                         s2 = self._retry_snap(tries=2) or s
@@ -1050,6 +1079,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                    help="自己的據點血量比例低於此值時優先補血（0~1）")
     p.add_argument("--captcha-retry-delay", type=float, default=0.5,
                    help="圖形驗證點選一次後，等多久再試下一次（秒）")
+    p.add_argument("--target-lock", type=float, default=10.0,
+                   help="攻擊／補血目標至少維持多久才重新選擇（秒）")
     p.add_argument("--profile-dir", default=None,
                    help="指定瀏覽器設定檔資料夾（保留 cookie/localStorage；預設每次用乾淨暫存檔）")
     p.add_argument("--browser", choices=("auto", "chrome", "chromium", "firefox"), default="auto",
@@ -1061,6 +1092,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         p.error("--max-delay 不可小於 --min-delay")
     if not (0 < args.heal_threshold <= 1):
         p.error("--heal-threshold 必須在 (0, 1] 之間")
+    if args.target_lock < 0:
+        p.error("--target-lock 不可小於 0")
     return args
 
 
