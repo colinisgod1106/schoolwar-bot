@@ -1,8 +1,8 @@
 # schoolwar-bot
 
-「全台學校領土戰」自動遊玩腳本（Python + Selenium + Firefox）。
+「全台學校領土戰」自動遊玩腳本（Python + Selenium，支援 Chrome／Chromium／Firefox）。
 
-腳本會開啟 Firefox 前往遊戲頁面，**等使用者手動完成 Cloudflare／Turnstile 真人驗證**後，自動選擇「台中一中」，並開始自動攻擊／補血；遇到「動物點名」圖形驗證時會隨機點選項直到通過。
+腳本會自動選擇可用的瀏覽器前往遊戲頁面，**等使用者手動完成 Cloudflare／Turnstile 真人驗證**後，自動選擇「台中一中」，並開始自動攻擊／補血；遇到「動物點名」圖形驗證時會隨機點選項直到通過。
 
 > 僅供個人學習與測試使用。使用自動化程式可能違反遊戲規則，請自行評估風險並遵守網站規範。
 
@@ -25,8 +25,8 @@
 |---|---|
 | Python | 3.9 以上（實測 3.14） |
 | Selenium | 4.6 以上（實測 4.53.0） |
-| Firefox | 建議近一年的版本（實測 150） |
-| geckodriver | 通常不用手動安裝，Selenium Manager 首次執行時會自動下載並快取 |
+| 瀏覽器 | Chrome、Chromium 或 Firefox；預設會自動尋找 |
+| WebDriver | 通常不用手動安裝，Selenium Manager 首次執行時會自動下載並快取 |
 | 桌面環境 | 需要手動完成真人驗證，因此需要圖形介面（不建議 `--headless`） |
 | aiohttp | 只有跑 `mock_server.py` 本地測試時需要 |
 
@@ -49,7 +49,7 @@ pip install -r requirements.txt
 python3 schoolwar_bot.py
 ```
 
-執行後會開啟 Firefox 並前往預設網址。若瀏覽器出現 Cloudflare／Turnstile 驗證畫面，請**手動完成驗證**；驗證通過後腳本會自動選校並開始遊玩。按 `Ctrl+C` 可中止並關閉瀏覽器。
+執行後預設會優先嘗試 Chrome／Chromium，找不到時再嘗試 Firefox。若瀏覽器出現 Cloudflare／Turnstile 驗證畫面，請**手動完成驗證**；驗證通過後腳本會自動選校並開始遊玩。按 `Ctrl+C` 可中止並關閉瀏覽器。
 
 ### 參數
 
@@ -61,7 +61,8 @@ python3 schoolwar_bot.py
 | `--max-delay` | `0.20` | 每次點擊後的最長間隔（秒） |
 | `--heal-threshold` | `0.75` | 我方據點血量比例低於此值時優先補血（0～1） |
 | `--captcha-retry-delay` | `0.5` | 圖形驗證每次隨機點選後，間隔多久再試下一次（秒） |
-| `--profile-dir` | 無（每次使用乾淨的暫存 profile） | 指定 Firefox 設定檔資料夾，可保留 cookie／已選學校 |
+| `--browser` | `auto` | `auto`、`chrome`、`chromium` 或 `firefox`；`auto` 會優先嘗試 Chrome/Chromium |
+| `--profile-dir` | 無（每次使用乾淨的暫存 profile） | 指定目前瀏覽器的設定檔資料夾，可保留 cookie／已選學校 |
 | `--headless` | 關閉 | 不顯示瀏覽器視窗（僅供測試；無法手動完成 Turnstile） |
 | `--window-size` | `1280x900` | 瀏覽器視窗大小 |
 
@@ -74,13 +75,16 @@ python3 schoolwar_bot.py --url http://localhost:8000/
 # 保留登入狀態，下次不用重新驗證與選校
 python3 schoolwar_bot.py --profile-dir ./bot-profile
 
+# 明確使用 Firefox（也可指定 chrome 或 chromium）
+python3 schoolwar_bot.py --browser firefox
+
 # 提高補血門檻（血量低於 85% 就補）
 python3 schoolwar_bot.py --heal-threshold 0.85
 ```
 
 ## 運作流程
 
-1. 啟動 Firefox、啟用 WebDriver BiDi 並隱藏 `navigator.webdriver` 特徵（降低被自動化偵測的機率）。
+1. 依 `--browser` 啟動 Chrome／Chromium／Firefox；`auto` 會優先嘗試 Chrome/Chromium，失敗再回退 Firefox。
 2. 等待頁面載入完成（選校頁出現或地圖資料載入）。
 3. 若出現 `#humanBox` 真人驗證：只等待使用者手動完成，完成後自動繼續。
 4. 在選校頁輸入「臺中一中」→ 點選學校 → 按「插旗參戰」。
@@ -125,6 +129,6 @@ schoolwar-bot/
 ## 注意事項
 
 - **真人驗證不會被自動繞過**：`#humanBox` 的 Turnstile 與 Cloudflare 驗證都必須由使用者手動完成。
-- 第一次執行時 Selenium Manager 需要網路下載 geckodriver；若被網路環境阻擋，請自行下載 [geckodriver](https://github.com/mozilla/geckodriver/releases) 並放進 `PATH`。
-- Linux 若使用 snap／flatpak 版 Firefox，geckodriver 可能找不到瀏覽器，建議改用官方 tar 或系統套件版。
+- 第一次執行時 Selenium Manager 需要網路下載對應的 WebDriver；若被網路環境阻擋，請依所選瀏覽器自行安裝 chromedriver 或 geckodriver 並放進 `PATH`。
+- 若 `auto` 找不到瀏覽器，請改用 `--browser chrome`、`--browser chromium` 或 `--browser firefox`，讓錯誤訊息更容易定位。
 - 網站的 DOM／class 若改版，腳本可能需要跟著調整。

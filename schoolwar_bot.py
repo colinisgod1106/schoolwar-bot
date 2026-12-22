@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""全台學校領土戰 — 本地測試自動遊玩腳本（Selenium + Firefox）
+"""全台學校領土戰 — 本地測試自動遊玩腳本（Selenium）
 
 流程：
-  1. 自動開啟 Firefox 並前往 --url（預設 https://schoolwar.yunhaigames.com/）。
+  1. 自動開啟瀏覽器並前往 --url（預設 https://schoolwar.yunhaigames.com/）。
   2. 等待使用者手動通過 Cloudflare 驗證 / 頁面載入完成。
   3. 在選校頁選擇「台中一中」（地圖資料裡是「臺中一中」）。
   4. 若出現需要手動完成的 Turnstile 真人驗證（#humanBox），等待使用者手動完成。
@@ -44,8 +44,9 @@ try:
     )
     from selenium.webdriver.common.action_chains import ActionChains
     from selenium.webdriver.common.by import By
+    from selenium.webdriver.chrome.options import Options as ChromeOptions
     from selenium.webdriver.firefox.firefox_profile import FirefoxProfile
-    from selenium.webdriver.firefox.options import Options
+    from selenium.webdriver.firefox.options import Options as FirefoxOptions
 except ImportError:  # pragma: no cover
     sys.stderr.write("需要 selenium：pip install selenium\n")
     raise
@@ -218,7 +219,8 @@ class SchoolWarBot:
         self.heal_threshold = float(args.heal_threshold)
         self.captcha_retry_delay = float(args.captcha_retry_delay)
 
-        self.driver: Optional[webdriver.Firefox] = None
+        self.driver: Optional[Any] = None
+        self.browser_name = ""
         self.temp_profile_dir: Optional[str] = None
         self.map_wrap = None
 
@@ -263,18 +265,26 @@ class SchoolWarBot:
             self.log(msg)
 
     # -------------------------------------------------------------- browser
-    def _make_options(self, enable_bidi: bool) -> tuple[Options, Optional[str]]:
+    def _make_options(self, browser: str, enable_bidi: bool) -> tuple[Any, Optional[str]]:
         args = self.args
-        opts = Options()
+        if browser == "firefox":
+            opts = FirefoxOptions()
+        else:
+            opts = ChromeOptions()
         if args.headless:
-            opts.add_argument("-headless")
-        # 盡量降低自動化特徵，讓手動 Cloudflare / Turnstile 驗證比較容易通過
-        opts.set_preference("dom.webdriver.enabled", False)
-        opts.set_preference("useAutomationExtension", False)
-        opts.set_preference("intl.accept_languages", "zh-TW,zh,en-US,en")
-        opts.set_preference("media.volume_scale", "0.0")
+            opts.add_argument("-headless" if browser == "firefox" else "--headless=new")
+        if browser == "firefox":
+            # Firefox 的設定；不把 Firefox 專用選項套到其他瀏覽器。
+            opts.set_preference("dom.webdriver.enabled", False)
+            opts.set_preference("useAutomationExtension", False)
+            opts.set_preference("intl.accept_languages", "zh-TW,zh,en-US,en")
+            opts.set_preference("media.volume_scale", "0.0")
+        else:
+            opts.add_argument("--lang=zh-TW")
+            opts.add_argument("--mute-audio")
+            opts.add_argument("--disable-blink-features=AutomationControlled")
         opts.page_load_strategy = "eager"
-        if enable_bidi:
+        if browser == "firefox" and enable_bidi:
             try:
                 opts.enable_bidi = True
             except Exception:
@@ -283,37 +293,47 @@ class SchoolWarBot:
         if args.profile_dir:
             profile_dir = os.path.abspath(os.path.expanduser(args.profile_dir))
             os.makedirs(profile_dir, exist_ok=True)
-            opts.profile = FirefoxProfile(profile_dir)
+            if browser == "firefox":
+                opts.profile = FirefoxProfile(profile_dir)
+            else:
+                opts.add_argument(f"--user-data-dir={profile_dir}")
             return opts, None
         # 每次都用乾淨的暫存設定檔：每次都會重新選校、重新走手動驗證流程
         self.temp_profile_dir = tempfile.mkdtemp(prefix="schoolwar-bot-profile-")
-        opts.profile = FirefoxProfile(self.temp_profile_dir)
+        if browser == "firefox":
+            opts.profile = FirefoxProfile(self.temp_profile_dir)
+        else:
+            opts.add_argument(f"--user-data-dir={self.temp_profile_dir}")
         return opts, self.temp_profile_dir
 
-    def build_driver(self) -> webdriver.Firefox:
+    def build_driver(self) -> Any:
         args = self.args
         if args.profile_dir:
             self.log(f"使用既有瀏覽器設定檔：{os.path.abspath(os.path.expanduser(args.profile_dir))}")
 
-        # 啟用 WebDriver BiDi 才能在頁面開始載入前注入 script，把 navigator.webdriver 藏起來，
-        # 手動 Turnstile / Cloudflare 驗證比較不會被擋。舊環境不支援時自動退回一般模式。
-        bidi_ok = False
+        requested = args.browser
+        browsers = ["chrome", "firefox"] if requested == "auto" else [requested]
         driver = None
-        try:
-            opts, _ = self._make_options(enable_bidi=True)
-            driver = webdriver.Firefox(options=opts)
-            bidi_ok = True
-        except Exception as e:
-            self.log(f"（WebDriver BiDi 無法使用，退回一般模式：{type(e).__name__}）")
-            driver = None
-            if self.temp_profile_dir:
-                shutil.rmtree(self.temp_profile_dir, ignore_errors=True)
-                self.temp_profile_dir = None
+        errors = []
+        for browser in browsers:
+            for enable_bidi in ([True, False] if browser == "firefox" else [False]):
+                try:
+                    opts, _ = self._make_options(browser, enable_bidi=enable_bidi)
+                    driver = (webdriver.Firefox(options=opts) if browser == "firefox"
+                              else webdriver.Chrome(options=opts))
+                    self.browser_name = browser
+                    break
+                except Exception as e:
+                    errors.append(f"{browser}: {type(e).__name__}")
+                    if self.temp_profile_dir:
+                        shutil.rmtree(self.temp_profile_dir, ignore_errors=True)
+                        self.temp_profile_dir = None
+            if driver is not None:
+                break
         if driver is None:
-            opts, _ = self._make_options(enable_bidi=False)
-            driver = webdriver.Firefox(options=opts)
+            raise RuntimeError("找不到可用的瀏覽器或 WebDriver（嘗試：" + ", ".join(errors) + "）")
 
-        if bidi_ok:
+        if self.browser_name == "firefox" and enable_bidi:
             try:
                 driver.script.pin(
                     "() => { try { Object.defineProperty(Navigator.prototype, 'webdriver', "
@@ -332,6 +352,7 @@ class SchoolWarBot:
             driver.set_script_timeout(10)
         except Exception:
             pass
+        self.log(f"使用瀏覽器：{self.browser_name}")
         return driver
 
     def viewport(self) -> tuple[int, int]:
@@ -1018,7 +1039,7 @@ class SchoolWarBot:
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="全台學校領土戰 本地測試自動遊玩腳本（Selenium + Firefox）",
+        description="全台學校領土戰 本地測試自動遊玩腳本（Selenium）",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--url", default="https://schoolwar.yunhaigames.com/", help="遊戲網站網址")
@@ -1030,7 +1051,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--captcha-retry-delay", type=float, default=0.5,
                    help="圖形驗證點選一次後，等多久再試下一次（秒）")
     p.add_argument("--profile-dir", default=None,
-                   help="指定 Firefox 設定檔資料夾（保留 cookie/localStorage；預設每次用乾淨暫存檔）")
+                   help="指定瀏覽器設定檔資料夾（保留 cookie/localStorage；預設每次用乾淨暫存檔）")
+    p.add_argument("--browser", choices=("auto", "chrome", "chromium", "firefox"), default="auto",
+                   help="瀏覽器；auto 會優先嘗試 Chrome/Chromium，失敗再嘗試 Firefox")
     p.add_argument("--headless", action="store_true", help="不顯示瀏覽器視窗（無法手動過 Cloudflare，僅供測試）")
     p.add_argument("--window-size", default="1280x900", help="瀏覽器視窗大小，例如 1280x900")
     args = p.parse_args(argv)
