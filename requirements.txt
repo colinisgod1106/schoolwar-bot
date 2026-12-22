@@ -1,0 +1,3 @@
+selenium>=4.6
+# 只有執行 mock_server.py 本地測試時需要：
+aiohttp>=3.9

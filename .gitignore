@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.log
+bot-profile/
+*-profile/
+.venv/
+venv/
+.DS_Store
