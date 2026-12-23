@@ -15,7 +15,7 @@
   - 自己的據點血量比例低於門檻（預設 75%）→ 選血量最少的據點補血
   - 否則選血量最少的可攻擊據點（`.node.can`）攻擊
 - 點擊「攻擊／補血」按鈕的間隔在 **0.15～0.20 秒**之間隨機
-- 攻擊／補血目標預設鎖定 **10 秒**，避免盤面小幅變化造成頻繁換目標
+- 找到可攻擊／可補血目標後，預設會持續鎖定該目標，直到它不可操作或被列入黑名單；可用 `--target-lock N` 改成鎖定 N 秒
 - 自動拖曳／放大地圖，把目標據點移進可點擊區域
 - 出現「動物點名」圖形驗證（`#checkBox`）→ 隨機點選項，失敗就重試直到通過
 - 所有點擊皆為 WebDriver 真實滑鼠事件
@@ -62,7 +62,7 @@ python3 schoolwar_bot.py
 | `--max-delay` | `0.20` | 每次點擊後的最長間隔（秒） |
 | `--heal-threshold` | `0.75` | 我方據點血量比例低於此值時優先補血（0～1） |
 | `--captcha-retry-delay` | `0.5` | 圖形驗證每次隨機點選後，間隔多久再試下一次（秒） |
-| `--target-lock` | `10.0` | 攻擊／補血目標至少維持多久才重新選擇（秒） |
+| `--target-lock` | `0` | 攻擊／補血目標鎖定秒數；`0` 表示持續到目標不可操作才重新選擇 |
 | `--browser` | `auto` | `auto`、`firefox`、`chrome` 或 `chromium`；`auto` 會優先嘗試 Firefox |
 | `--profile-dir` | 無（每次使用乾淨的暫存 profile） | 指定目前瀏覽器的設定檔資料夾，可保留 cookie／已選學校 |
 | `--headless` | 關閉 | 不顯示瀏覽器視窗（僅供測試；無法手動完成 Turnstile） |
@@ -83,7 +83,7 @@ python3 schoolwar_bot.py --browser firefox
 # 提高補血門檻（血量低於 85% 就補）
 python3 schoolwar_bot.py --heal-threshold 0.85
 
-# 讓同一個目標至少維持 30 秒才重新選擇
+# 改成最多鎖定 30 秒；未指定時會持續鎖定到目標不可操作
 python3 schoolwar_bot.py --target-lock 30
 ```
 

@@ -244,7 +244,7 @@ class SchoolWarBot:
         )
         self.bad_targets: dict[str, float] = {}  # botId -> 到期時間
         self.target_lock: tuple[str, str, float] | None = (
-            None  # (botId, kind, 到期時間)
+            None  # (botId, kind, 到期時間；inf 表示直到目標失效)
         )
         self.school_joined = False
         self.school_warned = False
@@ -875,12 +875,17 @@ class SchoolWarBot:
     def _locked_target(
         self, candidates: list[list[Any]], kind: str, now: float
     ) -> str | None:
-        """若鎖定目標仍在候選清單且尚未到期，優先繼續使用它。"""
+        """若鎖定目標仍可操作，優先持續使用它。
+
+        ``--target-lock 0`` 不設時間上限；只有目標離開候選清單、被列入
+        黑名單，或動作種類改變時才會解除鎖定。正數仍可指定定時鎖定。
+        """
         if not self.target_lock:
             return None
         bid, locked_kind, expires = self.target_lock
-        if locked_kind != kind or expires <= now:
-            if expires <= now:
+        expired = expires != float("inf") and expires <= now
+        if locked_kind != kind or expired:
+            if expired:
                 self.target_lock = None
             return None
         if any(
@@ -1068,7 +1073,11 @@ class SchoolWarBot:
                         self.target_lock = (
                             bid,
                             kind,
-                            time.monotonic() + self.target_lock_seconds,
+                            (
+                                float("inf")
+                                if self.target_lock_seconds == 0
+                                else time.monotonic() + self.target_lock_seconds
+                            ),
                         )
                         # 等前端處理完點選，下一輪再讀新狀態
                         time.sleep(0.05)
@@ -1203,8 +1212,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--target-lock",
         type=float,
-        default=10.0,
-        help="攻擊／補血目標至少維持多久才重新選擇（秒）",
+        default=0.0,
+        help="攻擊／補血目標鎖定秒數；0 表示持續到目標不可操作才換目標",
     )
     p.add_argument(
         "--profile-dir",
