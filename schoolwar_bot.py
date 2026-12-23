@@ -315,7 +315,8 @@ class SchoolWarBot:
             self.log(f"使用既有瀏覽器設定檔：{os.path.abspath(os.path.expanduser(args.profile_dir))}")
 
         requested = args.browser
-        browsers = ["chrome", "firefox"] if requested == "auto" else [requested]
+        # Firefox 優先；若 Firefox 或 geckodriver 不可用，再回退到 Chrome。
+        browsers = ["firefox", "chrome"] if requested == "auto" else [requested]
         driver = None
         errors = []
         for browser in browsers:
@@ -1084,7 +1085,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--profile-dir", default=None,
                    help="指定瀏覽器設定檔資料夾（保留 cookie/localStorage；預設每次用乾淨暫存檔）")
     p.add_argument("--browser", choices=("auto", "chrome", "chromium", "firefox"), default="auto",
-                   help="瀏覽器；auto 會優先嘗試 Chrome/Chromium，失敗再嘗試 Firefox")
+                   help="瀏覽器；auto 會優先嘗試 Firefox，失敗再回退 Chrome/Chromium")
     p.add_argument("--headless", action="store_true", help="不顯示瀏覽器視窗（無法手動過 Cloudflare，僅供測試）")
     p.add_argument("--window-size", default="1280x900", help="瀏覽器視窗大小，例如 1280x900")
     args = p.parse_args(argv)

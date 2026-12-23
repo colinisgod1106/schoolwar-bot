@@ -26,7 +26,7 @@
 |---|---|
 | Python | 3.9 以上（實測 3.14） |
 | Selenium | 4.6 以上（實測 4.53.0） |
-| 瀏覽器 | Chrome、Chromium 或 Firefox；預設會自動尋找 |
+| 瀏覽器 | Firefox、Chrome 或 Chromium；預設優先使用 Firefox |
 | WebDriver | 通常不用手動安裝，Selenium Manager 首次執行時會自動下載並快取 |
 | 桌面環境 | 需要手動完成真人驗證，因此需要圖形介面（不建議 `--headless`） |
 | aiohttp | 只有跑 `mock_server.py` 本地測試時需要 |
@@ -50,7 +50,7 @@ pip install -r requirements.txt
 python3 schoolwar_bot.py
 ```
 
-執行後預設會優先嘗試 Chrome／Chromium，找不到時再嘗試 Firefox。若瀏覽器出現 Cloudflare／Turnstile 驗證畫面，請**手動完成驗證**；驗證通過後腳本會自動選校並開始遊玩。按 `Ctrl+C` 可中止並關閉瀏覽器。
+執行後預設會優先嘗試 Firefox，找不到時再回退到 Chrome／Chromium。若瀏覽器出現 Cloudflare／Turnstile 驗證畫面，請**手動完成驗證**；驗證通過後腳本會自動選校並開始遊玩。按 `Ctrl+C` 可中止並關閉瀏覽器。
 
 ### 參數
 
@@ -63,7 +63,7 @@ python3 schoolwar_bot.py
 | `--heal-threshold` | `0.75` | 我方據點血量比例低於此值時優先補血（0～1） |
 | `--captcha-retry-delay` | `0.5` | 圖形驗證每次隨機點選後，間隔多久再試下一次（秒） |
 | `--target-lock` | `10.0` | 攻擊／補血目標至少維持多久才重新選擇（秒） |
-| `--browser` | `auto` | `auto`、`chrome`、`chromium` 或 `firefox`；`auto` 會優先嘗試 Chrome/Chromium |
+| `--browser` | `auto` | `auto`、`firefox`、`chrome` 或 `chromium`；`auto` 會優先嘗試 Firefox |
 | `--profile-dir` | 無（每次使用乾淨的暫存 profile） | 指定目前瀏覽器的設定檔資料夾，可保留 cookie／已選學校 |
 | `--headless` | 關閉 | 不顯示瀏覽器視窗（僅供測試；無法手動完成 Turnstile） |
 | `--window-size` | `1280x900` | 瀏覽器視窗大小 |
@@ -89,7 +89,7 @@ python3 schoolwar_bot.py --target-lock 30
 
 ## 運作流程
 
-1. 依 `--browser` 啟動 Chrome／Chromium／Firefox；`auto` 會優先嘗試 Chrome/Chromium，失敗再回退 Firefox。
+1. 依 `--browser` 啟動 Firefox／Chrome／Chromium；`auto` 會優先嘗試 Firefox，失敗再回退 Chrome/Chromium。
 2. 等待頁面載入完成（選校頁出現或地圖資料載入）。
 3. 若出現 `#humanBox` 真人驗證：只等待使用者手動完成，完成後自動繼續。
 4. 在選校頁輸入「臺中一中」→ 點選學校 → 按「插旗參戰」。
@@ -135,5 +135,5 @@ schoolwar-bot/
 
 - **真人驗證不會被自動繞過**：`#humanBox` 的 Turnstile 與 Cloudflare 驗證都必須由使用者手動完成。
 - 第一次執行時 Selenium Manager 需要網路下載對應的 WebDriver；若被網路環境阻擋，請依所選瀏覽器自行安裝 chromedriver 或 geckodriver 並放進 `PATH`。
-- 若 `auto` 找不到瀏覽器，請改用 `--browser chrome`、`--browser chromium` 或 `--browser firefox`，讓錯誤訊息更容易定位。
+- 若 `auto` 找不到瀏覽器，請改用 `--browser firefox`、`--browser chrome` 或 `--browser chromium`，讓錯誤訊息更容易定位。
 - 網站的 DOM／class 若改版，腳本可能需要跟著調整。
