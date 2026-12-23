@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """全台學校領土戰 — 本地測試自動遊玩腳本（Selenium）
 
 流程：
@@ -30,7 +29,9 @@ import shutil
 import sys
 import tempfile
 import time
-from typing import Any, Optional
+from typing import Any
+
+import undetected_chromedriver as uc
 
 try:
     from selenium import webdriver
@@ -43,9 +44,9 @@ try:
         TimeoutException,
         WebDriverException,
     )
+    from selenium.webdriver.chrome.options import Options as ChromeOptions
     from selenium.webdriver.common.action_chains import ActionChains
     from selenium.webdriver.common.by import By
-    from selenium.webdriver.chrome.options import Options as ChromeOptions
     from selenium.webdriver.firefox.firefox_profile import FirefoxProfile
     from selenium.webdriver.firefox.options import Options as FirefoxOptions
 except ImportError:  # pragma: no cover
@@ -214,16 +215,18 @@ class SchoolWarBot:
         self.url = args.url
         self.school = args.school
         self.school_norm = norm_school(args.school)
-        self.school_id = KNOWN_SCHOOL_IDS.get(args.school) or KNOWN_SCHOOL_IDS.get(self.school_norm)
+        self.school_id = KNOWN_SCHOOL_IDS.get(args.school) or KNOWN_SCHOOL_IDS.get(
+            self.school_norm
+        )
         self.min_delay = float(args.min_delay)
         self.max_delay = float(args.max_delay)
         self.heal_threshold = float(args.heal_threshold)
         self.captcha_retry_delay = float(args.captcha_retry_delay)
         self.target_lock_seconds = float(args.target_lock)
 
-        self.driver: Optional[Any] = None
+        self.driver: Any | None = None
         self.browser_name = ""
-        self.temp_profile_dir: Optional[str] = None
+        self.temp_profile_dir: str | None = None
         self.map_wrap = None
 
         # 計數與節奏
@@ -231,14 +234,18 @@ class SchoolWarBot:
         self.heal_clicks = 0
         self.next_delay = random.uniform(self.min_delay, self.max_delay)
         self.last_act_click = 0.0
-        self.last_click_gap: Optional[float] = None
+        self.last_click_gap: float | None = None
         self.gap_window: list[float] = []
         self.last_log_clicks = 0
 
         # 目標選擇狀態
-        self.last_select: Optional[tuple[str, str, float]] = None  # (botId, kind, timestamp)
-        self.bad_targets: dict[str, float] = {}                    # botId -> 到期時間
-        self.target_lock: Optional[tuple[str, str, float]] = None  # (botId, kind, 到期時間)
+        self.last_select: tuple[str, str, float] | None = (
+            None  # (botId, kind, timestamp)
+        )
+        self.bad_targets: dict[str, float] = {}  # botId -> 到期時間
+        self.target_lock: tuple[str, str, float] | None = (
+            None  # (botId, kind, 到期時間)
+        )
         self.school_joined = False
         self.school_warned = False
         self.select_logged = False
@@ -247,7 +254,7 @@ class SchoolWarBot:
 
         # 圖形驗證狀態
         self.cap_active = False
-        self.cap_sig: Optional[tuple] = None
+        self.cap_sig: tuple | None = None
         self.cap_tried: set[str] = set()
         self.cap_last_click = 0.0
         self.cap_round_attempts = 0
@@ -268,7 +275,7 @@ class SchoolWarBot:
             self.log(msg)
 
     # -------------------------------------------------------------- browser
-    def _make_options(self, browser: str, enable_bidi: bool) -> tuple[Any, Optional[str]]:
+    def _make_options(self, browser: str, enable_bidi: bool) -> tuple[Any, str | None]:
         args = self.args
         if browser == "firefox":
             opts = FirefoxOptions()
@@ -312,7 +319,9 @@ class SchoolWarBot:
     def build_driver(self) -> Any:
         args = self.args
         if args.profile_dir:
-            self.log(f"使用既有瀏覽器設定檔：{os.path.abspath(os.path.expanduser(args.profile_dir))}")
+            self.log(
+                f"使用既有瀏覽器設定檔：{os.path.abspath(os.path.expanduser(args.profile_dir))}"
+            )
 
         requested = args.browser
         # Firefox 優先；若 Firefox 或 geckodriver 不可用，再回退到 Chrome。
@@ -320,11 +329,14 @@ class SchoolWarBot:
         driver = None
         errors = []
         for browser in browsers:
-            for enable_bidi in ([True, False] if browser == "firefox" else [False]):
+            for enable_bidi in [True, False] if browser == "firefox" else [False]:
                 try:
                     opts, _ = self._make_options(browser, enable_bidi=enable_bidi)
-                    driver = (webdriver.Firefox(options=opts) if browser == "firefox"
-                              else webdriver.Chrome(options=opts))
+                    driver = (
+                        uc.Firefox(options=opts)
+                        if browser == "firefox"
+                        else uc.Chrome(options=opts)
+                    )
                     self.browser_name = browser
                     break
                 except Exception as e:
@@ -335,7 +347,9 @@ class SchoolWarBot:
             if driver is not None:
                 break
         if driver is None:
-            raise RuntimeError("找不到可用的瀏覽器或 WebDriver（嘗試：" + ", ".join(errors) + "）")
+            raise RuntimeError(
+                "找不到可用的瀏覽器或 WebDriver（嘗試：" + ", ".join(errors) + "）"
+            )
 
         if self.browser_name == "firefox" and enable_bidi:
             try:
@@ -391,7 +405,9 @@ class SchoolWarBot:
                         host = self.driver.current_url
                     except WebDriverException:
                         title, host = "（載入中）", "（載入中）"
-                    self.log(f"  目前頁面：{title!r} @ {host} — 等待 Cloudflare 驗證／載入…")
+                    self.log(
+                        f"  目前頁面：{title!r} @ {host} — 等待 Cloudflare 驗證／載入…"
+                    )
             except WebDriverException:
                 pass
             time.sleep(0.5)
@@ -405,10 +421,12 @@ class SchoolWarBot:
     def _is_human_blocking(self) -> bool:
         """#humanBox 真人驗證是否正顯示並擋住畫面。"""
         try:
-            return bool(self.driver.execute_script(
-                "const h=document.getElementById('humanBox');"
-                "return !!(h && getComputedStyle(h).display !== 'none' && h.getClientRects().length);"
-            ))
+            return bool(
+                self.driver.execute_script(
+                    "const h=document.getElementById('humanBox');"
+                    "return !!(h && getComputedStyle(h).display !== 'none' && h.getClientRects().length);"
+                )
+            )
         except WebDriverException:
             return False
 
@@ -427,7 +445,9 @@ class SchoolWarBot:
             if self._is_human_blocking():
                 return term, None
             try:
-                btns = self.driver.find_elements(By.CSS_SELECTOR, "#joinList button[data-s]")
+                btns = self.driver.find_elements(
+                    By.CSS_SELECTOR, "#joinList button[data-s]"
+                )
                 for b in btns:
                     try:
                         if self._school_matches_button(b):
@@ -464,8 +484,11 @@ class SchoolWarBot:
                     if self._select_interrupted("點擊搜尋框"):
                         return "human"
                     return "blocked"
-                except (ElementNotInteractableException, StaleElementReferenceException,
-                        NoSuchElementException):
+                except (
+                    ElementNotInteractableException,
+                    StaleElementReferenceException,
+                    NoSuchElementException,
+                ):
                     if self._select_interrupted("操作搜尋框"):
                         return "human"
                     time.sleep(0.15)
@@ -498,11 +521,15 @@ class SchoolWarBot:
                 try:
                     names = [
                         b.text.strip()[:20]
-                        for b in self.driver.find_elements(By.CSS_SELECTOR, "#joinList button[data-s]")
+                        for b in self.driver.find_elements(
+                            By.CSS_SELECTOR, "#joinList button[data-s]"
+                        )
                     ][:8]
                 except WebDriverException:
                     pass
-                self.log(f"  ⚠️ 選校清單目前找不到「{self.school}」（清單前幾筆：{names}），稍後重試。")
+                self.log(
+                    f"  ⚠️ 選校清單目前找不到「{self.school}」（清單前幾筆：{names}），稍後重試。"
+                )
             return False
 
         term, target = target
@@ -621,8 +648,12 @@ class SchoolWarBot:
                     f"  圖形驗證：第 {self.cap_round_attempts} 次嘗試，"
                     f"隨機點選選項 {idx + 1}（{opts[idx]['label']}）"
                 )
-        except (StaleElementReferenceException, ElementClickInterceptedException,
-                ElementNotInteractableException, NoSuchElementException) as e:
+        except (
+            StaleElementReferenceException,
+            ElementClickInterceptedException,
+            ElementNotInteractableException,
+            NoSuchElementException,
+        ) as e:
             self.log(f"  圖形驗證點擊失效，稍後重試：{type(e).__name__}")
 
     def captcha_passed(self) -> None:
@@ -641,7 +672,9 @@ class SchoolWarBot:
         if not self.human_waiting:
             self.human_waiting = True
             self.human_log_at = now
-            self.log("🧑 需要真人驗證（Turnstile）：請在瀏覽器手動完成，完成後會自動繼續。")
+            self.log(
+                "🧑 需要真人驗證（Turnstile）：請在瀏覽器手動完成，完成後會自動繼續。"
+            )
         elif now - self.human_log_at >= 8:
             self.human_log_at = now
             self.log("  仍在等待手動完成 Turnstile 驗證…")
@@ -653,8 +686,12 @@ class SchoolWarBot:
             el = self.driver.find_element(By.ID, elem_id)
             el.click()
             return True
-        except (NoSuchElementException, ElementClickInterceptedException,
-                ElementNotInteractableException, StaleElementReferenceException) as e:
+        except (
+            NoSuchElementException,
+            ElementClickInterceptedException,
+            ElementNotInteractableException,
+            StaleElementReferenceException,
+        ) as e:
             self.log(f"  點擊 #{elem_id} 失敗：{type(e).__name__}")
             return False
 
@@ -677,8 +714,12 @@ class SchoolWarBot:
                 self.driver.find_element(By.CSS_SELECTOR, "#wipe .wx").click()
                 self.log("關閉滅校通知。")
                 return True
-            except (NoSuchElementException, ElementClickInterceptedException,
-                    ElementNotInteractableException, StaleElementReferenceException):
+            except (
+                NoSuchElementException,
+                ElementClickInterceptedException,
+                ElementNotInteractableException,
+                StaleElementReferenceException,
+            ):
                 return False
         return False
 
@@ -686,13 +727,16 @@ class SchoolWarBot:
     def _map_point_ready(self, x: float, y: float) -> bool:
         """座標點目前是否真的落在 #mapWrap 上（沒有被真人驗證等遮罩蓋住）。"""
         try:
-            return bool(self.driver.execute_script(
-                "const h=document.getElementById('humanBox');"
-                "if (h && getComputedStyle(h).display !== 'none' && h.getClientRects().length) return false;"
-                "const e=document.elementFromPoint(arguments[0], arguments[1]);"
-                "return !!(e && e.closest && e.closest('#mapWrap'));",
-                int(round(x)), int(round(y)),
-            ))
+            return bool(
+                self.driver.execute_script(
+                    "const h=document.getElementById('humanBox');"
+                    "if (h && getComputedStyle(h).display !== 'none' && h.getClientRects().length) return false;"
+                    "const e=document.elementFromPoint(arguments[0], arguments[1]);"
+                    "return !!(e && e.closest && e.closest('#mapWrap'));",
+                    int(round(x)),
+                    int(round(y)),
+                )
+            )
         except WebDriverException:
             return False
 
@@ -716,7 +760,11 @@ class SchoolWarBot:
             ac.click()
             ac.perform()
             return True
-        except (StaleElementReferenceException, NoSuchElementException, WebDriverException):
+        except (
+            StaleElementReferenceException,
+            NoSuchElementException,
+            WebDriverException,
+        ):
             return False
 
     def drag_map(self, x0: float, y0: float, dx: float, dy: float) -> bool:
@@ -740,10 +788,14 @@ class SchoolWarBot:
             ac.release()
             ac.perform()
             return True
-        except (StaleElementReferenceException, NoSuchElementException, WebDriverException):
+        except (
+            StaleElementReferenceException,
+            NoSuchElementException,
+            WebDriverException,
+        ):
             return False
 
-    def node_geom(self, bid: str) -> Optional[dict[str, Any]]:
+    def node_geom(self, bid: str) -> dict[str, Any] | None:
         return self.driver.execute_script(NODE_GEOM_JS, bid)
 
     def select_node(self, bid: str, kind: str) -> bool:
@@ -796,7 +848,7 @@ class SchoolWarBot:
         return False
 
     # ------------------------------------------------------------- strategy
-    def _pick_attack(self, can: list[list[Any]], now: float) -> Optional[str]:
+    def _pick_attack(self, can: list[list[Any]], now: float) -> str | None:
         best_bid, best_frac = None, 9.0
         for bid, frac in can:
             if self.bad_targets.get(bid, 0) > now:
@@ -806,7 +858,9 @@ class SchoolWarBot:
                 best_frac, best_bid = f, bid
         return best_bid
 
-    def _pick_heal(self, mine: list[list[Any]], threshold: float, now: float) -> Optional[tuple[str, float]]:
+    def _pick_heal(
+        self, mine: list[list[Any]], threshold: float, now: float
+    ) -> tuple[str, float] | None:
         cands = []
         for bid, frac in mine:
             if self.bad_targets.get(bid, 0) > now:
@@ -818,7 +872,9 @@ class SchoolWarBot:
         cands.sort()
         return cands[0][1], cands[0][0]
 
-    def _locked_target(self, candidates: list[list[Any]], kind: str, now: float) -> Optional[str]:
+    def _locked_target(
+        self, candidates: list[list[Any]], kind: str, now: float
+    ) -> str | None:
         """若鎖定目標仍在候選清單且尚未到期，優先繼續使用它。"""
         if not self.target_lock:
             return None
@@ -827,12 +883,14 @@ class SchoolWarBot:
             if expires <= now:
                 self.target_lock = None
             return None
-        if any(candidate[0] == bid and self.bad_targets.get(bid, 0) <= now
-               for candidate in candidates):
+        if any(
+            candidate[0] == bid and self.bad_targets.get(bid, 0) <= now
+            for candidate in candidates
+        ):
             return bid
         return None
 
-    def decide(self, s: dict[str, Any]) -> Optional[tuple[Any, ...]]:
+    def decide(self, s: dict[str, Any]) -> tuple[Any, ...] | None:
         """依目前盤面決定下一步：
         ('act', 'attack'|'heal') 或 ('select', bid, 'attack'|'heal') 或 None。
         """
@@ -850,8 +908,14 @@ class SchoolWarBot:
         # 剛剛選的點若其實不能作用（保護罩、大學場、退盟冷卻、空投箱…）→ 暫時列入黑名單
         if sel and self.last_select and self.last_select[0] == sel["bid"]:
             ts = self.last_select[2]
-            if now_m - ts < 4.0 and act_cls not in ("", "heal") and "滿血" not in act_txt:
-                if sel.get("can") or (sel.get("mine") and (sel.get("frac") or 0) < self.heal_threshold):
+            if (
+                now_m - ts < 4.0
+                and act_cls not in ("", "heal")
+                and "滿血" not in act_txt
+            ):
+                if sel.get("can") or (
+                    sel.get("mine") and (sel.get("frac") or 0) < self.heal_threshold
+                ):
                     self.bad_targets[sel["bid"]] = now_m + 20.0
                     self.log(f"  這個點目前不能作用（{act_txt}），先換別的點。")
 
@@ -859,13 +923,26 @@ class SchoolWarBot:
         heal = self._pick_heal(mine, self.heal_threshold, now_m)
         if heal:
             bid, frac = heal
-            bid = self._locked_target(
-                [[candidate_bid, candidate_frac] for candidate_bid, candidate_frac in mine
-                 if candidate_frac is not None and candidate_frac < self.heal_threshold],
-                "heal", now_m,
-            ) or bid
-            if act_cls == "heal" and sel and sel.get("mine") and sel.get("frac") is not None \
-                    and sel["frac"] < self.heal_threshold:
+            bid = (
+                self._locked_target(
+                    [
+                        [candidate_bid, candidate_frac]
+                        for candidate_bid, candidate_frac in mine
+                        if candidate_frac is not None
+                        and candidate_frac < self.heal_threshold
+                    ],
+                    "heal",
+                    now_m,
+                )
+                or bid
+            )
+            if (
+                act_cls == "heal"
+                and sel
+                and sel.get("mine")
+                and sel.get("frac") is not None
+                and sel["frac"] < self.heal_threshold
+            ):
                 if sel["bid"] == bid:
                     return ("act", "heal")
             return ("select", bid, "heal")
@@ -875,15 +952,24 @@ class SchoolWarBot:
             return ("act", "attack")
         if act_cls == "heal":
             # 目前選到自己的點或盟友的點：有攻擊目標就換過去，沒有就繼續補到滿
-            target = self._locked_target(can, "attack", now_m) or self._pick_attack(can, now_m)
+            target = self._locked_target(can, "attack", now_m) or self._pick_attack(
+                can, now_m
+            )
             if target is not None:
                 return ("select", target, "attack")
             return ("act", "heal")
         if can:
-            target = self._locked_target(can, "attack", now_m) or self._pick_attack(can, now_m)
+            target = self._locked_target(can, "attack", now_m) or self._pick_attack(
+                can, now_m
+            )
             if target is not None:
-                if sel and sel.get("bid") == target and sel.get("can") \
-                        and self.target_lock and self.target_lock[0] == target:
+                if (
+                    sel
+                    and sel.get("bid") == target
+                    and sel.get("can")
+                    and self.target_lock
+                    and self.target_lock[0] == target
+                ):
                     return ("act", "attack")
                 return ("select", target, "attack")
         # 3) 沒事可打：若目前選著可補血的點就繼續補
@@ -892,7 +978,7 @@ class SchoolWarBot:
         return None
 
     # ---------------------------------------------------------- main loop
-    def _retry_snap(self, tries: int = 5) -> Optional[dict[str, Any]]:
+    def _retry_snap(self, tries: int = 5) -> dict[str, Any] | None:
         for _ in range(tries):
             try:
                 return self.snap()
@@ -909,7 +995,9 @@ class SchoolWarBot:
             while True:
                 s = self._retry_snap()
                 if s is None:
-                    self._log_wait("頁面暫時無法讀取（可能正在重新載入或 Cloudflare 重新驗證）…")
+                    self._log_wait(
+                        "頁面暫時無法讀取（可能正在重新載入或 Cloudflare 重新驗證）…"
+                    )
                     continue
                 if not s.get("app"):
                     self._log_wait("等待 Cloudflare 驗證／遊戲頁面載入…")
@@ -948,8 +1036,10 @@ class SchoolWarBot:
                     me = s.get("meName", "")
                     if me and me != "選學校" and norm_school(me) != self.school_norm:
                         self.school_warned = True
-                        self.log(f"⚠️ 目前瀏覽器記住的學校是「{me}」，不是「{self.school}」。"
-                                 f"（使用乾淨 profile 或按『換學校』可重新選擇）")
+                        self.log(
+                            f"⚠️ 目前瀏覽器記住的學校是「{me}」，不是「{self.school}」。"
+                            f"（使用乾淨 profile 或按『換學校』可重新選擇）"
+                        )
 
                 # 5) 等 WebSocket init 完成
                 if not s.get("mine") and not s.get("can") and not s.get("sel"):
@@ -976,7 +1066,9 @@ class SchoolWarBot:
                     label = "補血" if kind == "heal" else "攻擊"
                     if self.select_node(bid, kind):
                         self.target_lock = (
-                            bid, kind, time.monotonic() + self.target_lock_seconds
+                            bid,
+                            kind,
+                            time.monotonic() + self.target_lock_seconds,
                         )
                         # 等前端處理完點選，下一輪再讀新狀態
                         time.sleep(0.05)
@@ -1000,9 +1092,16 @@ class SchoolWarBot:
                 s2 = self._retry_snap(tries=2)
                 if s2 is None or not s2.get("app"):
                     continue
-                if (s2.get("humanVisible") or s2.get("checkVisible") or s2.get("joinVisible")
-                        or s2.get("howVisible") or s2.get("dmVisible")
-                        or s2.get("wbSplashVisible") or s2.get("wbBoxVisible") or s2.get("wipeVisible")):
+                if (
+                    s2.get("humanVisible")
+                    or s2.get("checkVisible")
+                    or s2.get("joinVisible")
+                    or s2.get("howVisible")
+                    or s2.get("dmVisible")
+                    or s2.get("wbSplashVisible")
+                    or s2.get("wbBoxVisible")
+                    or s2.get("wipeVisible")
+                ):
                     continue
                 ready_cls = "heal" if kind == "heal" else ""
                 if s2.get("actClass") != ready_cls:
@@ -1020,8 +1119,13 @@ class SchoolWarBot:
                 try:
                     clicked_at = time.monotonic()
                     act_btn.click()
-                except (ElementClickInterceptedException, ElementNotInteractableException,
-                        StaleElementReferenceException, NoSuchElementException) as e:
+                    self.log("  點擊按鈕成功")
+                except (
+                    ElementClickInterceptedException,
+                    ElementNotInteractableException,
+                    StaleElementReferenceException,
+                    NoSuchElementException,
+                ) as e:
                     self.log(f"  點擊按鈕失敗：{type(e).__name__}")
                     time.sleep(0.1)
                     continue
@@ -1043,8 +1147,10 @@ class SchoolWarBot:
                     self.last_log_clicks = total
                     recent = self.gap_window[-20:]
                     if recent:
-                        gap_txt = (f"最近 {len(recent)} 次間隔 {min(recent):.3f}~{max(recent):.3f}s"
-                                   f"（平均 {sum(recent) / len(recent):.3f}s）")
+                        gap_txt = (
+                            f"最近 {len(recent)} 次間隔 {min(recent):.3f}~{max(recent):.3f}s"
+                            f"（平均 {sum(recent) / len(recent):.3f}s）"
+                        )
                     else:
                         gap_txt = "尚無連續點擊間隔"
                     self.log(
@@ -1067,27 +1173,58 @@ class SchoolWarBot:
             self.temp_profile_dir = None
 
 
-def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="全台學校領土戰 本地測試自動遊玩腳本（Selenium）",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--url", default="https://schoolwar.yunhaigames.com/", help="遊戲網站網址")
+    p.add_argument(
+        "--url", default="https://schoolwar.yunhaigames.com/", help="遊戲網站網址"
+    )
     p.add_argument("--school", default="台中一中", help="要選的學校（預設台中一中）")
-    p.add_argument("--min-delay", type=float, default=0.15, help="每次點擊後的最短間隔（秒）")
-    p.add_argument("--max-delay", type=float, default=0.20, help="每次點擊後的最長間隔（秒）")
-    p.add_argument("--heal-threshold", type=float, default=0.75,
-                   help="自己的據點血量比例低於此值時優先補血（0~1）")
-    p.add_argument("--captcha-retry-delay", type=float, default=0.5,
-                   help="圖形驗證點選一次後，等多久再試下一次（秒）")
-    p.add_argument("--target-lock", type=float, default=10.0,
-                   help="攻擊／補血目標至少維持多久才重新選擇（秒）")
-    p.add_argument("--profile-dir", default=None,
-                   help="指定瀏覽器設定檔資料夾（保留 cookie/localStorage；預設每次用乾淨暫存檔）")
-    p.add_argument("--browser", choices=("auto", "chrome", "chromium", "firefox"), default="auto",
-                   help="瀏覽器；auto 會優先嘗試 Firefox，失敗再回退 Chrome/Chromium")
-    p.add_argument("--headless", action="store_true", help="不顯示瀏覽器視窗（無法手動過 Cloudflare，僅供測試）")
-    p.add_argument("--window-size", default="1280x900", help="瀏覽器視窗大小，例如 1280x900")
+    p.add_argument(
+        "--min-delay", type=float, default=0.15, help="每次點擊後的最短間隔（秒）"
+    )
+    p.add_argument(
+        "--max-delay", type=float, default=0.20, help="每次點擊後的最長間隔（秒）"
+    )
+    p.add_argument(
+        "--heal-threshold",
+        type=float,
+        default=0.75,
+        help="自己的據點血量比例低於此值時優先補血（0~1）",
+    )
+    p.add_argument(
+        "--captcha-retry-delay",
+        type=float,
+        default=0.5,
+        help="圖形驗證點選一次後，等多久再試下一次（秒）",
+    )
+    p.add_argument(
+        "--target-lock",
+        type=float,
+        default=10.0,
+        help="攻擊／補血目標至少維持多久才重新選擇（秒）",
+    )
+    p.add_argument(
+        "--profile-dir",
+        default=None,
+        help="指定瀏覽器設定檔資料夾（保留 cookie/localStorage；預設每次用乾淨暫存檔）",
+    )
+    p.add_argument(
+        "--browser",
+        choices=("auto", "chrome", "chromium", "firefox"),
+        default="auto",
+        help="瀏覽器；auto 會優先嘗試 Firefox，失敗再回退 Chrome/Chromium",
+    )
+    p.add_argument(
+        "--headless",
+        action="store_true",
+        help="不顯示瀏覽器視窗（無法手動過 Cloudflare，僅供測試）",
+    )
+    p.add_argument(
+        "--window-size", default="1280x900", help="瀏覽器視窗大小，例如 1280x900"
+    )
     args = p.parse_args(argv)
     if args.max_delay < args.min_delay:
         p.error("--max-delay 不可小於 --min-delay")
@@ -1098,7 +1235,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     return args
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     bot = SchoolWarBot(args)
     try:
