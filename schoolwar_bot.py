@@ -55,10 +55,7 @@ except ImportError:  # pragma: no cover
 
 
 # 已知學校名稱 → 地圖資料 (map.json) 的學校 id。找不到時仍會用文字比對。
-KNOWN_SCHOOL_IDS = {
-    "台中一中": "h193302",
-    "臺中一中": "h193302",
-}
+from KNOWN_SCHOOL_IDS import *
 
 # 一次取得頁面上所有需要判斷的狀態。
 SNAP_JS = r"""
@@ -1190,7 +1187,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--url", default="https://schoolwar.yunhaigames.com/", help="遊戲網站網址"
     )
-    p.add_argument("--school", default="台中一中", help="要選的學校（預設台中一中）")
+    p.add_argument("--school", default=school_name, help="要選的學校（預設高雄中學）")
     p.add_argument(
         "--min-delay", type=float, default=0.15, help="每次點擊後的最短間隔（秒）"
     )
@@ -1261,4 +1258,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    school_name=input("請輸入學校名稱(跟網站列表一致):")
     sys.exit(main())
